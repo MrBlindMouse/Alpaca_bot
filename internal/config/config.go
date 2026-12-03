@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -78,12 +79,12 @@ func Load() (Config, error) {
 	if c.ShrinkPolicy != "liquidate" {
 		return Config{}, fmt.Errorf("SHRINK_POLICY %q is not supported", c.ShrinkPolicy)
 	}
-	c.TickersFile = getenv("TICKERS_FILE", "./data/tickers.txt")
-	c.LogFile = getenv("LOG_FILE", "./data/bot.log")
-	c.StateFile = getenv("STATE_FILE", "./data/trading_state.json")
-	c.TradesFile = getenv("TRADES_FILE", "./data/trades.jsonl")
-	c.OrdersFile = getenv("ORDERS_FILE", "./data/orders.jsonl")
-	c.BalancesFile = getenv("BALANCES_FILE", "./data/balances.jsonl")
+	c.TickersFile = getenv("TICKERS_FILE", dataFile(c.Version, "tickers.txt"))
+	c.LogFile = getenv("LOG_FILE", dataFile(c.Version, "bot.log"))
+	c.StateFile = getenv("STATE_FILE", dataFile(c.Version, "trading_state.json"))
+	c.TradesFile = getenv("TRADES_FILE", dataFile(c.Version, "trades.jsonl"))
+	c.OrdersFile = getenv("ORDERS_FILE", dataFile(c.Version, "orders.jsonl"))
+	c.BalancesFile = getenv("BALANCES_FILE", dataFile(c.Version, "balances.jsonl"))
 	c.WebhookURL = strings.TrimSpace(os.Getenv("WEBHOOK_URL"))
 	if c.DryRun, err = parseBool("DRY_RUN", false); err != nil {
 		return Config{}, err
@@ -115,6 +116,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// dataFile is the default path for runtime data: ./data/paper/... or ./data/live/...
+func dataFile(version, name string) string {
+	return filepath.Join("data", strings.ToLower(version), name)
 }
 
 func getenv(k, def string) string {

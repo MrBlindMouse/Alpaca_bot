@@ -28,7 +28,9 @@ cp .env.example .env
 
 `LIVE` without `--dry-run` prints a warning on stderr before it submits. `.env` is gitignored. Do not commit it.
 
-`data/tickers.txt` is one symbol per line. `#` starts a comment. Blank lines are ignored. Order is funding priority: the first name is funded first. The file is re-read every loop. A `.json` file is also accepted: `{"symbols":["AAPL","MSFT"]}` or `{"symbols":[{"symbol":"AAPL"}]}`.
+Runtime files default under **`./data/paper/`** or **`./data/live/`** from `VERSION` (state, logs, journals, and `tickers.txt`). Override any path in `.env` if you want a shared ticker file. `tickers.txt` is one symbol per line, `#` comments, file order = priority; re-read every loop. `.json` universe files work too.
+
+If you still have files in flat `./data/`, copy or point env vars at them, or move e.g. `data/tickers.txt` → `data/paper/tickers.txt`.
 
 Other knobs live in `.env.example`. The ones that change behavior:
 
@@ -114,11 +116,12 @@ Every screen shares the same chrome. The footer always shows what works on that 
 
 | Path | Contents |
 |------|----------|
-| `data/tickers.txt` | Ordered universe. Safe to edit while the bot is running. |
-| `data/trading_state.json` | Pool, active flags, quarantine, open limits. |
-| `data/trades.jsonl` | Fills. |
-| `data/orders.jsonl` | Order events, including dry-run. |
-| `data/balances.jsonl` | Hourly equity snapshot. |
-| `data/bot.log` | Log. |
+| `data/paper/` or `data/live/` | Default tree for the current `VERSION`. |
+| `.../tickers.txt` | Ordered universe. Safe to edit while the bot is running. |
+| `.../trading_state.json` | Pool, active flags, quarantine, open limits. |
+| `.../trades.jsonl` | Fills. |
+| `.../orders.jsonl` | Order events, including dry-run. |
+| `.../balances.jsonl` | Hourly equity snapshot. |
+| `.../bot.log` | Log. |
 
 The JSON, JSONL, and log files under `data/` are gitignored.

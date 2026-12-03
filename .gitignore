@@ -1,5 +1,5 @@
 .env
 /alpaca-bot
-/data/*.json
-/data/*.jsonl
-/data/*.log
+/data/**/*.json
+/data/**/*.jsonl
+/data/**/*.log

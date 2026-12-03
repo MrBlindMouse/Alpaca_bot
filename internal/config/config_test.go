@@ -27,6 +27,34 @@ func TestLoadPaperFromEnv(t *testing.T) {
 	if cfg.ShrinkPolicy != "liquidate" || cfg.Beta != 1.1 || cfg.MinNotional != 1 {
 		t.Fatalf("defaults %+v", cfg)
 	}
+	if cfg.StateFile != "data/paper/trading_state.json" || cfg.TickersFile != "data/paper/tickers.txt" {
+		t.Fatalf("paper paths state=%q tickers=%q", cfg.StateFile, cfg.TickersFile)
+	}
+}
+
+func TestDataPathsPerVersion(t *testing.T) {
+	t.Setenv("PAPER_KEY", "k")
+	t.Setenv("PAPER_SECRET", "s")
+	t.Setenv("API_KEY", "lk")
+	t.Setenv("API_SECRET", "ls")
+
+	t.Setenv("VERSION", "PAPER")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LogFile != "data/paper/bot.log" {
+		t.Fatalf("paper log %q", cfg.LogFile)
+	}
+
+	t.Setenv("VERSION", "LIVE")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StateFile != "data/live/trading_state.json" {
+		t.Fatalf("live state %q", cfg.StateFile)
+	}
 }
 
 func TestLoadRejectsBadShrink(t *testing.T) {
