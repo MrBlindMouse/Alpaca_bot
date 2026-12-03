@@ -78,11 +78,12 @@ type Loop struct {
 	jr  *journal.Writer
 	st  state.State
 
-	mu     sync.Mutex
-	cmds   []command
-	paused bool
-	snap   Snapshot
-	view   viewData
+	mu        sync.Mutex
+	cmds      []command
+	paused    bool
+	forceBook bool
+	snap      Snapshot
+	view      viewData
 }
 
 type viewData struct {
@@ -196,6 +197,22 @@ func (l *Loop) Force(symbol string) {
 	}
 }
 
+// ForceBook marks the next tick to buy or sell every active name to its
+// target, ignoring hysteresis. Orders under the broker minimum are skipped.
+func (l *Loop) ForceBook() {
+	l.mu.Lock()
+	l.forceBook = true
+	l.mu.Unlock()
+}
+
+func (l *Loop) takeForceBook() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	on := l.forceBook
+	l.forceBook = false
+	return on
+}
+
 func (l *Loop) WriteOff(symbol string) {
 	if symbol = norm(symbol); symbol != "" {
 		l.push(command{writeoff: symbol})
@@ -211,8 +228,9 @@ func (l *Loop) push(c command) {
 func norm(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
 
 // Tick is one pass: re-read the ticker file, size the active prefix, then
-// trade. Names the bot never activated are quarantined. Names that fall out
-// of the active set are sold, in file order, only while the session is open.
+// trade. Any holding outside the active set is sold, in file order, only
+// while the session is open. Slippage quarantine still skips a name the bot
+// is keeping.
 func (l *Loop) Tick(ctx context.Context) error {
 	forces, writeoffs := l.applyCommands()
 	wasOpen := l.st.CircuitOpen
@@ -246,13 +264,27 @@ func (l *Loop) Tick(ctx context.Context) error {
 	pos := indexPos(posList)
 	l.dropFlat(pos)
 	was := wasActive(l.st.Tickers)
-	l.syncOrphans(pool, pos, was)
+	l.syncOrphans(pos)
 
 	margin := l.margin()
 	tMin := rebalance.TMin(l.cfg.MinNotional, margin, l.cfg.Beta)
+	inPool := map[string]bool{}
+	for _, s := range pool {
+		inPool[s] = true
+	}
 	qmv := 0.0
+	parked := map[string]bool{}
 	for _, q := range l.st.Quarantine {
+		if !held(pos, q.Symbol) {
+			continue
+		}
 		qmv += pos[q.Symbol].MarketValue
+		parked[q.Symbol] = true
+	}
+	for sym, p := range pos {
+		if held(pos, sym) && !inPool[sym] && !parked[sym] {
+			qmv += p.MarketValue
+		}
 	}
 	tradable := math.Max(0, acct.Equity-qmv)
 	n := rebalance.NActive(tradable, len(pool), margin, l.cfg.Beta, l.cfg.MinNotional)
@@ -262,6 +294,8 @@ func (l *Loop) Tick(ctx context.Context) error {
 		active[s] = true
 	}
 	pending := uniq(l.st.PendingShrink, rebalance.Dropped(pool, was, n))
+	pending = append(pending, unmanaged(pos, active)...)
+	pending = uniq(pending, nil)
 	pending = reject(pending, active)
 	pending = rebalance.OrderByPool(pool, pending)
 	l.st.PendingShrink = pending
@@ -290,6 +324,21 @@ func (l *Loop) Tick(ctx context.Context) error {
 
 	target := rebalance.BaseBalance(tradable, n, margin)
 	decided := map[string]rebalance.Decision{}
+	if l.takeForceBook() {
+		if sess != market.Open || !allow {
+			if err := l.finish(pool, n, active, decided, acct, tradable, target, tMin, sess, pending, pos); err != nil {
+				return err
+			}
+			if sess != market.Open {
+				return fmt.Errorf("force-balance needs an open session (now %s)", sess)
+			}
+			return errors.New("force-balance skipped while paused or the circuit is healing")
+		}
+		for _, s := range activeList {
+			forces[s] = true
+		}
+		l.log.Info("force-balance", "symbols", len(activeList), "target", money(target))
+	}
 	if sess == market.Closed || sess == market.Holiday || !allow {
 		return l.finish(pool, n, active, decided, acct, tradable, target, tMin, sess, pending, pos)
 	}
@@ -592,36 +641,29 @@ func (l *Loop) fail(err error) error {
 	return err
 }
 
-func (l *Loop) syncOrphans(pool []string, pos map[string]broker.Position, was map[string]bool) {
-	inFile := map[string]bool{}
-	for _, s := range pool {
-		inFile[s] = true
-	}
-	have := map[string]bool{}
+func (l *Loop) syncOrphans(pos map[string]broker.Position) {
 	var next []state.Quarantine
 	for _, q := range l.st.Quarantine {
-		if !held(pos, q.Symbol) {
-			continue
-		}
-		if q.Reason == "orphan" && (inFile[q.Symbol] || was[q.Symbol]) {
+		if !held(pos, q.Symbol) || q.Reason == "orphan" {
 			continue
 		}
 		next = append(next, q)
-		have[q.Symbol] = true
-	}
-	var extras []string
-	for sym := range pos {
-		if !held(pos, sym) || inFile[sym] || was[sym] || have[sym] {
-			continue
-		}
-		extras = append(extras, sym)
-	}
-	sort.Strings(extras)
-	for _, sym := range extras {
-		l.log.Warn("quarantine orphan", "symbol", sym)
-		next = append(next, state.Quarantine{Symbol: sym, Reason: "orphan"})
 	}
 	l.st.Quarantine = next
+}
+
+// unmanaged is every holding that is not in the active set. Those shares are
+// sold. Slippage quarantine is a separate list and is cleared when the name
+// is no longer active, because it is then just another outside holding.
+func unmanaged(pos map[string]broker.Position, active map[string]bool) []string {
+	var out []string
+	for sym := range pos {
+		if held(pos, sym) && !active[sym] {
+			out = append(out, sym)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (l *Loop) dropQuarantine(symbols []string) {

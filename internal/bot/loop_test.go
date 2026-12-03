@@ -373,7 +373,7 @@ func TestRemovedNameIsSoldNotQuarantined(t *testing.T) {
 	}
 }
 
-func TestUnknownHoldingIsQuarantined(t *testing.T) {
+func TestUnknownHoldingIsSold(t *testing.T) {
 	f := openMem(1000)
 	f.setPrices(10, "AAPL")
 	f.pos["ZZZ"] = broker.Position{Symbol: "ZZZ", Qty: 1, MarketValue: 100}
@@ -381,17 +381,34 @@ func TestUnknownHoldingIsQuarantined(t *testing.T) {
 	if err := l.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	snap := l.Snapshot()
-	if snap.Tradable != 900 {
-		t.Fatalf("tradable %v", snap.Tradable)
+	if l.Snapshot().Tradable != 900 {
+		t.Fatalf("tradable %v", l.Snapshot().Tradable)
 	}
-	if len(l.st.Quarantine) != 1 || l.st.Quarantine[0].Symbol != "ZZZ" || l.st.Quarantine[0].Reason != "orphan" {
-		t.Fatalf("quarantine %+v", l.st.Quarantine)
+	var sold bool
+	for _, a := range f.attempts {
+		if a.Symbol == "ZZZ" && a.Kind == "close" {
+			sold = true
+		}
+	}
+	if !sold || len(l.st.Quarantine) != 0 || len(l.st.PendingShrink) != 0 {
+		t.Fatalf("sold=%v quarantine=%+v pending=%v attempts=%+v", sold, l.st.Quarantine, l.st.PendingShrink, f.attempts)
+	}
+
+	f = openMem(1000)
+	f.clock = extClock(t)
+	f.setPrices(10, "AAPL")
+	f.pos["ZZZ"] = broker.Position{Symbol: "ZZZ", Qty: 1, MarketValue: 100}
+	l = newLoop(t, f, "AAPL\n")
+	if err := l.Tick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	for _, a := range f.attempts {
 		if a.Symbol == "ZZZ" {
-			t.Fatalf("traded orphan %+v", f.attempts)
+			t.Fatalf("extended sold %+v", f.attempts)
 		}
+	}
+	if len(l.st.PendingShrink) != 1 || l.st.PendingShrink[0] != "ZZZ" {
+		t.Fatalf("pending %v", l.st.PendingShrink)
 	}
 }
 
@@ -446,6 +463,32 @@ func TestForceBypassesHysteresisOnOpen(t *testing.T) {
 	}
 	if len(f.attempts) != 1 || f.attempts[0].Kind != "market" || f.attempts[0].Side != broker.Buy {
 		t.Fatalf("force %+v", f.attempts)
+	}
+}
+
+func TestForceBookTradesActiveNames(t *testing.T) {
+	f := openMem(1000)
+	f.setPrices(10, "AAPL", "MSFT")
+	// target = 1000 / (2 * 1.05) ≈ 476.19
+	f.pos["AAPL"] = broker.Position{Symbol: "AAPL", Qty: 47.6, MarketValue: 476}
+	f.pos["MSFT"] = broker.Position{Symbol: "MSFT", Qty: 10, MarketValue: 100}
+	l := newLoop(t, f, "AAPL\nMSFT\n")
+	l.ForceBook()
+	if err := l.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.attempts) != 1 || f.attempts[0].Symbol != "MSFT" || f.attempts[0].Side != broker.Buy {
+		t.Fatalf("attempts %+v", f.attempts)
+	}
+	if f.attempts[0].Notional < 1 {
+		t.Fatalf("notional %v", f.attempts[0].Notional)
+	}
+
+	f.clock = market.Clock{Now: time.Now(), TradingDay: false}
+	l.ForceBook()
+	err := l.Tick(context.Background())
+	if err == nil || len(f.attempts) != 1 {
+		t.Fatalf("closed err=%v attempts=%d", err, len(f.attempts))
 	}
 }
 

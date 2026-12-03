@@ -38,6 +38,7 @@ func run(args []string) error {
 	fs.SetOutput(os.Stderr)
 	dry := fs.Bool("dry-run", false, "log orders without submitting them")
 	once := fs.Bool("once", false, "run a single tick, then exit")
+	force := fs.Bool("force", false, "one tick: trade each active name to its target (skips gaps under the broker minimum)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -53,19 +54,19 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "run":
-		return start(cfg, true, *once)
+		return start(cfg, true, *once || *force, *force)
 	case "tui":
-		if *once {
-			return errors.New("--once applies to run")
+		if *once || *force {
+			return errors.New("--once and --force apply to run")
 		}
-		return start(cfg, false, false)
+		return start(cfg, false, false, false)
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
-func start(cfg config.Config, console, once bool) error {
+func start(cfg config.Config, console, once, force bool) error {
 	logger, closeLog, err := openLogger(cfg.LogFile, console, cfg.LogLevel)
 	if err != nil {
 		return err
@@ -80,6 +81,10 @@ func start(cfg config.Config, console, once bool) error {
 		return err
 	}
 	defer loop.Close()
+	if force {
+		loop.ForceBook()
+		logger.Info("force-balance armed")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if console {
@@ -108,12 +113,13 @@ func usage() {
 	fmt.Fprint(os.Stderr, `alpaca-bot is an equal-dollar rebalancer.
 
 Usage:
-  alpaca-bot run [--dry-run] [--once]
+  alpaca-bot run [--dry-run] [--once] [--force]
   alpaca-bot tui [--dry-run]
 
 run   headless loop
 tui   keyboard UI (dashboard, positions, trades, logs, settings, calc)
 --dry-run  record orders in the journal and do not submit them
 --once     single tick, then exit
+--force    one tick that trades each active name to its target; gaps under the broker minimum are skipped. Requires an open session.
 `)
 }

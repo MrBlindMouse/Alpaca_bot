@@ -49,6 +49,7 @@ Other knobs live in `.env.example`. The ones that change behavior:
 
 ```sh
 ./alpaca-bot run --dry-run --once   # one loop, nothing submitted
+./alpaca-bot run --force            # one loop that trades each active name to its target
 ./alpaca-bot run                    # loop until SIGINT or SIGTERM
 ./alpaca-bot tui                    # same loop, plus the keyboard UI
 ./alpaca-bot tui --dry-run
@@ -56,16 +57,17 @@ Other knobs live in `.env.example`. The ones that change behavior:
 
 `run` logs to stderr and to `LOG_FILE`. `tui` logs to the file only.
 
-On the first real run the bot buys the active prefix. Anything already in the account that this bot has never marked active is quarantined and left in place. Its market value is removed from the equity the sizer uses. Deleting `data/trading_state.json` clears that bookkeeping and quarantines the book again on the next loop.
+`--force` is a single tick. It buys or sells each active name to the shared target and skips any gap under `ALPACA_MIN_NOTIONAL`. The session must be `open`; otherwise the command exits with an error and submits nothing. Combine with `--dry-run` to journal the orders without sending them.
+
+On the first real run the bot buys the active prefix and sells every other holding. Deleting `data/trading_state.json` clears bookkeeping; the next open session sells whatever is not in the new active set.
 
 ## What a loop does
 
 1. Read the ticker file. Drop symbols Alpaca does not list as active, tradable, fractionable US equities. The check is cached for 24 hours. The remaining names keep file order.
-2. Tradable equity is account equity minus the market value of quarantined positions.
+2. Tradable equity is account equity minus the market value of slippage-quarantined positions and of holdings that are not in the ticker file.
 3. The active set is the first `N_active` names. `N_active` and the per-name target are computed every loop. See [DESIGN.md](DESIGN.md) for the formula.
-4. A name that was active and no longer fits is sold in file order, and only while the session is `open`. A resting order on that name is cancelled first. Outside that session it waits. If equity recovers first, the sale is dropped.
-5. Active names are rebalanced toward the shared target. Sells are sent before buys. Inside the margin band nothing trades. Outside it, the bot waits until diff retraces by at least \|peak\|×margin while still outside the band; if that point would fall inside the band, peak resets with no trade. Orders must clear the broker minimum. A write-off that flattens a name does not buy it back on that same loop.
-6. A position this bot never marked active stays put.
+4. Every holding outside that active set is sold in file order, and only while the session is `open`. That includes names that used to be active, names further down the file, and positions that are not in the file at all. A resting order on that name is cancelled first. Outside that session the sale waits. If a name in the file becomes active again before the sale, the sale is dropped.
+5. Active names are rebalanced toward the shared target. Sells are sent before buys. Inside the margin band nothing trades. Outside it, the bot waits until diff retraces by at least \|peak\|×margin while still outside the band; if that point would fall inside the band, peak resets with no trade. Orders must clear the broker minimum. A write-off that flattens a name does not buy it back on that same loop. A slippage quarantine skips further trades in a name the bot is keeping.
 
 Sessions use the Alpaca clock in `America/New_York`:
 

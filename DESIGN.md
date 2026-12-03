@@ -39,7 +39,7 @@ Personal, always-on **equal-dollar rebalancer** on [Alpaca](https://alpaca.marke
 | Scale with deposits | Recompute **active count** every loop from tradable equity. |
 | Low turnover | Margin + peak-tracking + proportional retrace (\|peak\|×margin, dead-band reset). |
 | Operability | CLI + TUI, JSONL trade log, optional webhook, circuit breaker. |
-| Safety | Orphan handling, quarantine / write-off, dry-run, optional slippage guard. |
+| Safety | Sell holdings outside the active set, slippage quarantine, write-off, dry-run. |
 
 ---
 
@@ -147,6 +147,8 @@ When \(E\) falls so computed \(N_\text{new} < N_\text{prev}\):
 3. **Liquidate** each dropped symbol with a full market close **in file order**: `pool[N_new]`, then `pool[N_new+1]`, … (ascending index). Do not liquidate higher-priority (earlier file) names while lower-priority later file names remain open unless already flat.
 4. After drops, run normal rebalance on the active prefix only.
 
+Any other holding is liquidated the same way: a name further down the file, or a position that is not in the file at all. Slippage quarantine is the exception for a name that is still active.
+
 Log intent `shrink_liquidate` on each forced exit. **RTH only** (`session == open`)—if shrink is detected during extended/closed, set `pending_shrink` and execute liquidations on the next RTH tick before the regular rebalance pass (ordinary extended-hour rules apply to non-shrink sells only).
 
 **Note:** Tax and turnover are explicit trade-offs; this keeps sizing honest and frees cash for the surviving active slice targets.
@@ -168,7 +170,7 @@ Log each tick (INFO): `active=17/50 t_min=$11.00 target_slice=$... equity=$200`.
 ### Tradable equity
 
 \[
-E = \max\bigl(0,\ \text{broker\_equity} - \sum \text{quarantined MV}\bigr)
+E = \max\bigl(0,\ \text{broker\_equity} - \sum \text{slippage-quarantine MV} - \sum \text{MV not in the ticker file}\bigr)
 \]
 
 ### Drift, hysteresis, intents
